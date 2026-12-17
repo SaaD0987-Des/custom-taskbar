@@ -1,0 +1,122 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub Release for the version in the csproj"
+        type: boolean
+        required: false
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Read version from csproj
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$csproj = Get-Content "src/CustomTaskbar/CustomTaskbar.csproj"
+          $version = $csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "No <Version> element found in src/CustomTaskbar/CustomTaskbar.csproj"
+          }
+          $version = $version.Trim()
+          Write-Host "Version: $version"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Publish self-contained single-file exe
+        shell: pwsh
+        run: |
+          dotnet publish src/CustomTaskbar/CustomTaskbar.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o publish
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path "publish/CustomTaskbar.exe")) {
+            throw "publish/CustomTaskbar.exe was not produced"
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "Inno Setup not found, installing with Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed with exit code $LASTEXITCODE" }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found after install attempt" }
+          Write-Host "Using ISCC: $iscc"
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          & "$env:ISCC" "/DAppVersion=${{ steps.version.outputs.version }}" "installer\CustomTaskbar.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $installer = "dist/CustomTaskbar-Setup-${{ steps.version.outputs.version }}.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Expected installer not found: $installer"
+          }
+          Write-Host "Installer: $installer"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CustomTaskbar-${{ steps.version.outputs.version }}
+          path: |
+            dist/CustomTaskbar-Setup-${{ steps.version.outputs.version }}.exe
+            publish/CustomTaskbar.exe
+          if-no-files-found: error
+
+      - name: Prepare release notes
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        run: |
+          if (Test-Path "RELEASE_NOTES.md") {
+            Copy-Item "RELEASE_NOTES.md" "release-notes.md" -Force
+          } else {
+            @"
+          # Custom Taskbar v${{ steps.version.outputs.version }}
+
+          Download **CustomTaskbar-Setup-${{ steps.version.outputs.version }}.exe** below and run it.
+          "@ | Out-File -FilePath "release-notes.md" -Encoding utf8
+          }
+
+      - name: Publish GitHub Release
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Custom Taskbar v${{ steps.version.outputs.version }}
+          body_path: release-notes.md
+          files: dist/CustomTaskbar-Setup-${{ steps.version.outputs.version }}.exe
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
