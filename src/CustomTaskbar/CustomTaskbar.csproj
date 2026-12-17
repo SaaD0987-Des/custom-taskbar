@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <StartupObject>CustomTaskbar.Program</StartupObject>
+    <AssemblyName>CustomTaskbar</AssemblyName>
+    <RootNamespace>CustomTaskbar</RootNamespace>
+    <!-- Single version source: bump here only. CI reads this for releases. -->
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <Description>Custom Taskbar - a native Windows taskbar replacement with liquid glass design</Description>
+    <Company>Custom Taskbar</Company>
+    <Product>Custom Taskbar</Product>
+  </PropertyGroup>
+</Project>
